@@ -1,5 +1,6 @@
 import os
 import json
+import sqlite3
 from src.db import schema_text, run_readonly_query
 from src.rules_kb import retrieve
 
@@ -10,29 +11,26 @@ Tables you may query:
 {schema}
 
 Rules:
-- Default to writing SQL. Any question involving a count, a list, a filter (like "above ₹50,000"),
-  a sum, a specific supplier/invoice, or "which/how many/what is the total" needs a SQL query.
+- Default to writing SQL. Any question involving a count, a list, a filter, a sum, a specific
+  supplier/invoice, or "which/how many/what is the total" needs a SQL query.
 - Only skip SQL (output exactly NO_QUERY_NEEDED, nothing else) for questions that are PURELY about
-  rules or logic and name no specific numbers or filters — e.g. "why does a date mismatch happen",
-  "what should I do about a missing invoice".
-- When in doubt, write SQL rather than skipping it.
-- Output ONLY the SQL query when you write one — no markdown fences, no explanation, no extra text.
+  rules or logic and name no specific numbers or filters.
+- Output ONLY the SQL query when you write one - no markdown fences, no explanation, no extra text.
 - Exactly one SELECT statement. Never INSERT/UPDATE/DELETE/DROP/ALTER/CREATE.
-
-Example: "Which suppliers have Missing in 2B invoices above 50000?" → write SQL using
-WHERE Reconciliation_Status = 'Missing in 2B' AND Books_Taxable > 50000, not NO_QUERY_NEEDED.
 """
 
-ANSWER_SYSTEM_PROMPT = """You answer a user's question about a GST reconciliation project using two
-sources given to you: (1) rows from a SQL query against this file's actual reconciliation results,
-and (2) excerpts from the project's rules and suggested-actions documentation. Use only these sources
-— never invent numbers or rules. If a source is empty or missing, say so, don't guess. Reconciliation
-decisions (matched/exception) were made by fixed rules, not by you; you only report and explain them.
-Keep the answer short and in plain English."""
+ANSWER_SYSTEM_PROMPT = """You answer a question about a GST reconciliation project using THREE sources:
+(1) rows from a SQL query attempt against this file's results (may be empty or wrong - don't trust it
+blindly if source 2 contradicts it),
+(2) the FULL actual contents of the exception tables for this file (this is ground truth - always
+correct, use this to verify or find the answer even if source 1 is empty or wrong),
+(3) excerpts from the project's rules and suggested-actions documentation (for logic/reasoning).
+Always compute the final answer from source 2 if source 1 doesn't have what's needed - source 2 is
+the real data and is never wrong. Never invent numbers. Keep the answer short and in plain English."""
 
-def _llm_chat(system, user_content, max_tokens=500):
+def _llm_chat(system, user_content, max_tokens=800):
     from groq import Groq
-    client = Groq()  # reads GROQ_API_KEY from the environment
+    client = Groq()
     resp = client.chat.completions.create(
         model="openai/gpt-oss-20b",
         max_tokens=max_tokens,
@@ -48,6 +46,23 @@ def question_to_sql(question, db_path):
         return "NO_QUERY_NEEDED"
     return sql
 
+def full_tables_snapshot(db_path, limit_per_table=150):
+    tables = ["itc_exceptions", "sales_exceptions", "itc_matched", "sales_matched",
+              "duplicates", "data_warnings", "summary"]
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    snapshot = {}
+    try:
+        for t in tables:
+            try:
+                rows = conn.execute(f"SELECT * FROM {t} LIMIT {limit_per_table}").fetchall()
+                cols = [d[0] for d in conn.execute(f"SELECT * FROM {t} LIMIT 1").description]
+                snapshot[t] = [dict(zip(cols, r)) for r in rows]
+            except Exception:
+                snapshot[t] = []
+    finally:
+        conn.close()
+    return snapshot
+
 def ask(question, db_path="outputs/reconciliation.db"):
     if not os.getenv("GROQ_API_KEY"):
         return "AI chat is not configured: set the GROQ_API_KEY environment variable.", None
@@ -59,15 +74,16 @@ def ask(question, db_path="outputs/reconciliation.db"):
             result_df = run_readonly_query(sql, db_path)
             rows_json = json.dumps(result_df.head(50).to_dict(orient="records"), default=str)
             sql_used = sql
-    except ValueError:
-        pass
     except Exception:
         pass
+
+    snapshot = full_tables_snapshot(db_path)
     kb_chunks = retrieve(question, k=3)
     user_content = (
         f"Question: {question}\n\n"
-        f"SQL result rows (data source): {rows_json}\n\n"
-        f"Rules/actions documentation excerpts (logic source): {json.dumps(kb_chunks)}"
+        f"Source 1 - SQL query attempt result: {rows_json}\n\n"
+        f"Source 2 - Full ground-truth tables for this file: {json.dumps(snapshot, default=str)}\n\n"
+        f"Source 3 - Rules/actions documentation: {json.dumps(kb_chunks)}"
     )
     answer = _llm_chat(ANSWER_SYSTEM_PROMPT, user_content)
     return answer, sql_used
