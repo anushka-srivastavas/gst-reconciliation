@@ -29,12 +29,10 @@ if path is None:
     st.info("Upload the workbook to start.")
     st.stop()
 
-# ---- run the same code we tested in the terminal ----
 purchase, gstr2b, sales, gstr1, suppliers = load_data(path)
 tables = build_tables(path)
 warnings = run_validation(purchase, gstr2b, suppliers)
 
-# ---- 1. sheets loaded ----
 st.subheader("1. Sheets loaded")
 actual = {"Purchase_Register": len(purchase), "GSTR2B": len(gstr2b), "Sales_Register": len(sales),
           "GSTR1": len(gstr1), "Supplier_Master": len(suppliers)}
@@ -43,7 +41,6 @@ for col, (name, n) in zip(cols, actual.items()):
     col.metric(name, n, delta="OK" if n == EXPECTED_ROWS[name] else f"expected {EXPECTED_ROWS[name]}",
                delta_color="normal" if n == EXPECTED_ROWS[name] else "inverse")
 
-# ---- data warnings ----
 st.subheader("Data warnings")
 if len(warnings) == 0:
     st.success("No data warnings found.")
@@ -51,7 +48,6 @@ else:
     st.warning(f"{len(warnings)} data warning(s) found")
     st.dataframe(warnings, hide_index=True)
 
-# ---- 2. headline numbers ----
 st.subheader("2. Reconciliation result")
 a, b = st.columns(2)
 with a:
@@ -68,7 +64,6 @@ with b:
     m3.metric("Sales exceptions", len(tables["Sales_Exceptions"]))
 st.dataframe(tables["Summary"], hide_index=True)
 
-# ---- 3. exceptions ----
 st.subheader("3. Exceptions, with the rule that caused each one and the suggested action")
 t1, t2, t3, t4 = st.tabs(["ITC exceptions", "Sales exceptions", "Duplicate review", "Matched rows"])
 with t1:
@@ -84,20 +79,20 @@ with t4:
     st.markdown("**Sales matched**")
     st.dataframe(tables["Sales_Matched"], hide_index=True)
 
-# ---- 4. download ----
 out = export_report(path, "outputs/reconciliation_report.xlsx")
 with open(out, "rb") as f:
     st.download_button("Download Excel report", f.read(), file_name="reconciliation_report.xlsx")
 
-# ---- 5. AI chat (text-to-SQL + rules knowledge base) ----
 db_path = save_to_db(tables, warnings)
 
 st.subheader("4. Ask a question about this data")
 st.caption("Numeric questions run a read-only SQL query against this file's results. "
            "Logic questions are answered from the project's rules and suggested actions.")
 
-if "chat_history" not in st.session_state:
+current_file_id = uploaded.name if uploaded is not None else path
+if st.session_state.get("chat_file_id") != current_file_id:
     st.session_state.chat_history = []
+    st.session_state.chat_file_id = current_file_id
 
 for msg in st.session_state.chat_history:
     with st.chat_message(msg["role"]):
