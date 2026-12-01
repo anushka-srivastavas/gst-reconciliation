@@ -41,7 +41,7 @@ def _llm_chat(system, user_content, max_tokens=500):
     return resp.choices[0].message.content.strip()
 
 def question_to_sql(question, db_path):
-    sql = _llm_chat(SQL_SYSTEM_PROMPT.format(schema=schema_text(db_path)), question, max_tokens=300)
+    sql = _llm_chat(SQL_SYSTEM_PROMPT.format(schema=schema_text(db_path)), question, max_tokens=600)
     if sql.startswith("```"):
         sql = sql.strip("`").replace("sql\n", "", 1).strip()
     if not sql.strip():
