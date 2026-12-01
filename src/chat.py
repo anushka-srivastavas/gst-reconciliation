@@ -47,8 +47,7 @@ def question_to_sql(question, db_path):
     return sql
 
 def full_tables_snapshot(db_path, limit_per_table=150):
-    tables = ["itc_exceptions", "sales_exceptions", "itc_matched", "sales_matched",
-              "duplicates", "data_warnings", "summary"]
+    tables = ["itc_exceptions", "sales_exceptions", "duplicates", "data_warnings", "summary"]
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     snapshot = {}
     try:
